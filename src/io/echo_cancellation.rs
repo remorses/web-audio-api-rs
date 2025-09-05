@@ -8,6 +8,7 @@ use std::cell::RefCell;
 pub struct EchoCanceller {
     inner: RefCell<EchoCancellerInner>,
     reference_buffer: Arc<Mutex<VecDeque<f32>>>,
+    delay_samples: usize,
 }
 
 struct EchoCancellerInner {
@@ -25,11 +26,28 @@ unsafe impl Sync for EchoCanceller {}
 
 impl EchoCanceller {
     pub fn new(sample_rate: f32, frame_size: usize) -> Self {
+        // Allow overriding frame size from environment for testing
+        let actual_frame_size = std::env::var("ECHO_CANCELLATION_FRAME_SIZE")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(frame_size);
+            
+        // Calculate delay compensation (typical acoustic delay is 5-20ms)
+        let delay_ms = 10.0; // 10ms delay compensation
+        let delay_samples = ((sample_rate * delay_ms / 1000.0) as usize).max(actual_frame_size);
+        
+        log::info!("Echo cancellation initialized with frame_size: {}, sample_rate: {}, delay_samples: {}", 
+                   actual_frame_size, sample_rate, delay_samples);
+        
+        // The AEC library might work better at 16kHz
+        let use_16khz = std::env::var("ECHO_CANCELLATION_16KHZ").is_ok();
+        let aec_sample_rate = if use_16khz { 16000 } else { sample_rate as u32 };
+        
         let config = aec_rs::AecConfig {
-            sample_rate: sample_rate as u32,
-            filter_length: (sample_rate * 0.4) as i32, // 200ms filter (typical for room echo)
-            frame_size,
-            enable_preprocess: true, // Disable preprocessing to reduce artifacts
+            sample_rate: aec_sample_rate,
+            filter_length: 1600, // Fixed 100ms at 16kHz like the example
+            frame_size: actual_frame_size,
+            enable_preprocess: true, // Enable preprocessing like the example
         };
 
         let aec = aec_rs::Aec::new(&config);
@@ -42,15 +60,22 @@ impl EchoCanceller {
         let inner = EchoCancellerInner {
             aec,
             config,
-            frame_buffer: vec![0.0; frame_size],
-            reference_frame_buffer: vec![0.0; frame_size],
+            frame_buffer: vec![0.0; actual_frame_size],
+            reference_frame_buffer: vec![0.0; actual_frame_size],
             input_buffer: VecDeque::new(),
             output_buffer: VecDeque::new(),
         };
 
+        // Pre-fill reference buffer with silence for delay compensation
+        {
+            let mut ref_buf = reference_buffer.lock().unwrap();
+            ref_buf.extend(vec![0.0; delay_samples]);
+        }
+        
         Self {
             inner: RefCell::new(inner),
             reference_buffer,
+            delay_samples,
         }
     }
 
@@ -75,6 +100,12 @@ impl EchoCanceller {
             // Get reference samples from the buffer
             {
                 let mut ref_buffer = self.reference_buffer.lock().unwrap();
+                let ref_available = ref_buffer.len();
+                
+                if ref_available < inner.config.frame_size {
+                    log::warn!("Not enough reference samples: {} < {}", ref_available, inner.config.frame_size);
+                }
+                
                 for i in 0..inner.config.frame_size {
                     inner.reference_frame_buffer[i] = ref_buffer.pop_front().unwrap_or(0.0);
                 }

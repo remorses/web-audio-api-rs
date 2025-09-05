@@ -148,8 +148,22 @@ pub(crate) fn build_input(
         let media_iter = if echo_cancellation == Some(true) {
             // Create echo canceller with appropriate frame size
             let sample_rate = backend.sample_rate();
-            // Use 20ms frame size (common for echo cancellation)
-            let frame_size = ((sample_rate * 0.02) as usize).max(160);
+            // Speex echo cancellation works best with specific frame sizes
+            // Common sizes: 8kHz->80/160, 16kHz->160/320, 32kHz->320/640, 48kHz->480/960
+            let frame_size = match sample_rate as u32 {
+                8000 => 160,
+                16000 => 320,
+                32000 => 640,
+                44100 => 882,  // 20ms at 44.1kHz
+                48000 => 960,  // 20ms at 48kHz
+                _ => {
+                    // For other sample rates, use 20ms frame
+                    let calculated = (sample_rate * 0.02) as usize;
+                    // Round to nearest multiple of 80 for better compatibility
+                    ((calculated + 40) / 80) * 80
+                }
+            };
+            log::info!("Echo cancellation using sample_rate={} frame_size={}", sample_rate, frame_size);
             let echo_canceller = Arc::new(Mutex::new(
                 echo_cancellation::EchoCanceller::new(sample_rate, frame_size)
             ));

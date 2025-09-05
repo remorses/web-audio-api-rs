@@ -88,17 +88,28 @@ impl Iterator for MicrophoneStream {
         if let Some(echo_canceller) = &self.echo_canceller {
             let canceller = echo_canceller.lock().unwrap();
             
-            // Process each channel through echo cancellation
-            let mut processed_channels = Vec::with_capacity(self.number_of_channels);
-            
-            for ch in 0..self.number_of_channels {
-                let input_data = next.get_channel_data(ch);
+            if self.number_of_channels == 2 {
+                // Mix stereo to mono for echo cancellation
+                let left = next.get_channel_data(0);
+                let right = next.get_channel_data(1);
+                
+                let mut mono_input = vec![0.0; left.len()];
+                for i in 0..left.len() {
+                    mono_input[i] = (left[i] + right[i]) * 0.5;
+                }
+                
+                // Process mono signal through echo cancellation
+                let processed = canceller.process(&mono_input);
+                
+                // Duplicate processed mono signal back to stereo
+                let processed_channels = vec![processed.clone(), processed];
+                next = AudioBuffer::from(processed_channels, self.sample_rate);
+            } else {
+                // Process single channel
+                let input_data = next.get_channel_data(0);
                 let processed = canceller.process(input_data);
-                processed_channels.push(processed);
+                next = AudioBuffer::from(vec![processed], self.sample_rate);
             }
-            
-            // Create new buffer with processed audio
-            next = AudioBuffer::from(processed_channels, self.sample_rate);
         }
 
         Some(Ok(next))
