@@ -31,18 +31,18 @@ impl EchoCanceller {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(frame_size);
-            
+
         // Calculate delay compensation (typical acoustic delay is 5-20ms)
-        let delay_ms = 10.0; // 10ms delay compensation
+        let delay_ms = 20.0; // 10ms delay compensation
         let delay_samples = ((sample_rate * delay_ms / 1000.0) as usize).max(actual_frame_size);
-        
-        log::info!("Echo cancellation initialized with frame_size: {}, sample_rate: {}, delay_samples: {}", 
+
+        log::info!("Echo cancellation initialized with frame_size: {}, sample_rate: {}, delay_samples: {}",
                    actual_frame_size, sample_rate, delay_samples);
-        
+
         // The AEC library might work better at 16kHz
         let use_16khz = std::env::var("ECHO_CANCELLATION_16KHZ").is_ok();
         let aec_sample_rate = if use_16khz { 16000 } else { sample_rate as u32 };
-        
+
         let config = aec_rs::AecConfig {
             sample_rate: aec_sample_rate,
             filter_length: 1600, // Fixed 100ms at 16kHz like the example
@@ -71,7 +71,7 @@ impl EchoCanceller {
             let mut ref_buf = reference_buffer.lock().unwrap();
             ref_buf.extend(vec![0.0; delay_samples]);
         }
-        
+
         Self {
             inner: RefCell::new(inner),
             reference_buffer,
@@ -101,11 +101,11 @@ impl EchoCanceller {
             {
                 let mut ref_buffer = self.reference_buffer.lock().unwrap();
                 let ref_available = ref_buffer.len();
-                
+
                 if ref_available < inner.config.frame_size {
                     log::warn!("Not enough reference samples: {} < {}", ref_available, inner.config.frame_size);
                 }
-                
+
                 for i in 0..inner.config.frame_size {
                     inner.reference_frame_buffer[i] = ref_buffer.pop_front().unwrap_or(0.0);
                 }

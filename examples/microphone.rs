@@ -5,7 +5,7 @@ use web_audio_api::media_devices;
 use web_audio_api::media_devices::{enumerate_devices_sync, MediaDeviceInfo, MediaDeviceInfoKind};
 use web_audio_api::media_devices::{MediaStreamConstraints, MediaTrackConstraints};
 use web_audio_api::media_recorder::{MediaRecorder, MediaRecorderOptions};
-use web_audio_api::node::AudioNode;
+use web_audio_api::node::{AudioNode, AudioScheduledSourceNode};
 use std::fs::File;
 use std::io::Write;
 
@@ -76,12 +76,11 @@ fn main() {
     let mut constraints = MediaTrackConstraints::default();
     constraints.device_id = source_id;
     // constraints.channel_count = Some(2);
-    constraints.echo_cancellation = Some(false); // Enable echo cancellation
+    constraints.echo_cancellation = Some(true); // Enable echo cancellation
     let stream_constraints = MediaStreamConstraints::AudioWithConstraints(constraints);
     let mic = media_devices::get_user_media_sync(stream_constraints);
 
     println!("\n✓ Microphone stream created with echo cancellation enabled");
-    println!("You should be able to speak without hearing feedback/echo.\n");
 
     // create media stream source node with mic stream
     let stream_source = context.create_media_stream_source(&mic);
@@ -90,8 +89,26 @@ fn main() {
     let dest = context.create_media_stream_destination();
     stream_source.connect(&dest);
 
-    // Also connect to speakers so you can hear yourself
-    stream_source.connect(&context.destination());
+    // DO NOT connect microphone to speakers - we'll play a file instead
+    // stream_source.connect(&context.destination());
+
+    // Load and play vocals-dry.wav file through speakers
+    let file_path = "samples/vocals-dry.wav";
+    println!("Loading audio file: {}", file_path);
+
+    let file = std::fs::File::open(file_path).expect("Failed to open vocals-dry.wav");
+    let audio_buffer = context.decode_audio_data_sync(file).expect("Failed to decode audio");
+
+    // Create a buffer source to play the file
+    let mut buffer_source = context.create_buffer_source();
+    buffer_source.set_buffer(audio_buffer);
+    buffer_source.set_loop(true); // Loop the audio file
+    buffer_source.connect(&context.destination());
+
+    // Start playing the file
+    buffer_source.start();
+    println!("Playing {} through speakers (looped)", file_path);
+    println!("The echo cancellation should remove this audio from the microphone recording\n");
 
     // Create media recorder
     let options = MediaRecorderOptions::default(); // default to audio/wav
@@ -111,10 +128,12 @@ fn main() {
 
     // Start recording
     recorder.start();
-    println!("Recording to 'recording.wav' for 10 seconds...");
+    println!("Recording to 'recording.wav' for 20 seconds...");
+    println!("Speak into your microphone - your voice should be recorded");
+    println!("but the vocals-dry.wav playing through speakers should be cancelled out");
 
-    // Record for 10 seconds
-    std::thread::sleep(std::time::Duration::from_secs(10));
+    // Record for 20 seconds to better test echo cancellation
+    std::thread::sleep(std::time::Duration::from_secs(20));
 
     // Stop recording and wait for final data
     let (send, recv) = crossbeam_channel::bounded(1);
